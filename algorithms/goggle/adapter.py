@@ -171,8 +171,13 @@ def _prepare_input(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], Dict[str,
 
     for col in df.columns:
         ser = df[col]
-        if ser.astype(str).str.match(r"^cat_-?\d+$", na=False).any():
-            num = pd.to_numeric(ser.astype(str).str.extract(r"^cat_(-?\d+)$")[0], errors="coerce")
+        if isinstance(ser.dtype, pd.CategoricalDtype):
+            ser_obj = ser.astype(object)
+        else:
+            ser_obj = ser
+
+        if ser_obj.astype(str).str.match(r"^cat_-?\d+$", na=False).any():
+            num = pd.to_numeric(ser_obj.astype(str).str.extract(r"^cat_(-?\d+)$")[0], errors="coerce")
             valid = num.dropna().astype(int).to_numpy()
             fb = int(pd.Series(valid).mode().iloc[0]) if len(valid) else 0
             codes = num.fillna(fb).astype(int).to_numpy()
@@ -185,8 +190,8 @@ def _prepare_input(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], Dict[str,
             col_specs[col] = {"kind": "cat_prefix", "raw_codes": codes, "mu": mu, "sd": sd}
             prepared[col] = ((codes - mu) / sd).astype(np.float32)
 
-        elif not pd.api.types.is_numeric_dtype(ser):
-            s_vals = ser.fillna("__MISSING__").astype(str).to_numpy()
+        elif not pd.api.types.is_numeric_dtype(ser_obj):
+            s_vals = ser_obj.fillna("__MISSING__").astype(str).to_numpy()
             cats = sorted(np.unique(s_vals).tolist())
             if len(cats) <= 1:
                 const_map[col] = ("labels", cats[0] if cats else "")
@@ -199,7 +204,7 @@ def _prepare_input(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], Dict[str,
             prepared[col] = ((codes - mu) / sd).astype(np.float32)
 
         else:
-            s_num = pd.to_numeric(ser, errors="coerce").replace([np.inf, -np.inf], np.nan)
+            s_num = pd.to_numeric(ser_obj, errors="coerce").replace([np.inf, -np.inf], np.nan)
             valid = s_num.dropna().to_numpy(dtype=np.float64)
             vals = s_num.fillna(float(np.median(valid)) if len(valid) else 0.0).to_numpy(dtype=np.float64)
             if len(np.unique(vals)) <= 1:
@@ -222,7 +227,6 @@ def _prepare_input(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], Dict[str,
 
     df_train = pd.DataFrame(prepared, index=df.index) if active_cols else pd.DataFrame(index=df.index)
     return df_train, active_cols, {"const_map": const_map, "col_specs": col_specs}
-
 
 def _postprocess(
     df_std: pd.DataFrame,
@@ -303,8 +307,8 @@ def _train_and_sample(
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    epochs = int(params.get("epochs", params.get("n_epochs", 80)))
-    batch_size = max(1, min(int(params.get("batch_size", 64)), len(df_train)))
+    epochs = int(params.get("epochs", params.get("n_epochs", 30)))
+    batch_size = max(1, min(int(params.get("batch_size", 256)), len(df_train)))
     lr = float(params.get("learning_rate", params.get("lr", 5e-3)))
     weight_decay = float(params.get("weight_decay", 1e-4))
     graph_lambda = float(params.get("graph_lambda", 1e-2))
